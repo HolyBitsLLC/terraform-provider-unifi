@@ -66,20 +66,49 @@ func (e envelope) ok() bool {
 	}
 }
 
-// isNotFound reports whether a transport error denotes a missing object: an HTTP
-// 404, or a 400 whose message reads as not-found. Gated to 400 so an unrelated
-// 5xx is never silently mapped to remove-from-state.
+// isNotFound reports whether a transport error denotes a missing Access object:
+// an HTTP 404, or a 400 whose message reads as not-found — but ONLY when the
+// console answered with an Access envelope.
+//
+// The envelope check is the difference between "this object is gone" and "the
+// Access application did not answer". A /proxy/access request for a console
+// without the Access app, a console whose proxy path changed, or one where the
+// service account cannot see the app, returns a bare 404 from the web tier, not
+// an Access {code,msg,data} envelope. Treating that as "gone" makes Read drop
+// the resource from state, and Upjet then issues a CREATE — a write caused by a
+// read failure, with no human-authored spec change. Anchoring not-found to the
+// envelope keeps that failure loud instead. The cost is the safe direction: a
+// genuinely absent object whose 404 carries no envelope produces a read error
+// instead of a re-create.
 func isNotFound(err error) bool {
 	var apiErr *transport.APIError
 	if errors.As(err, &apiErr) {
-		if apiErr.StatusCode == http.StatusNotFound {
-			return true
+		if !hasAccessEnvelope(apiErr.Body) {
+			return false
 		}
-		if apiErr.StatusCode == http.StatusBadRequest {
+		switch apiErr.StatusCode {
+		case http.StatusNotFound:
+			return true
+		case http.StatusBadRequest:
 			return msgNotFound(apiErr.Message)
 		}
 	}
 	return false
+}
+
+// hasAccessEnvelope reports whether body is a JSON object carrying the Access
+// `code` field. The Access web tier's own error pages are HTML (or empty), so
+// this discriminates "the controller answered" from "the proxy answered".
+func hasAccessEnvelope(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return false
+	}
+	_, ok := probe["code"]
+	return ok
 }
 
 func msgNotFound(msg string) bool {

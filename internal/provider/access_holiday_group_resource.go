@@ -199,8 +199,12 @@ func (r *accessHolidayGroupResource) params(ctx context.Context, plan *accessHol
 	}
 }
 
-// readInto refreshes the model from the holiday-group detail view. holiday_ids is
-// derived from the member holiday list. Returns true if the group is gone.
+// readInto refreshes the model from the holiday-group detail view. The computed
+// status (holiday_count, is_default, create_time) stays live; the managed
+// fields (name, description, is_private, template_name, holiday_ids) are
+// recorded once and never re-read, so an out-of-band change cannot produce a
+// diff — and therefore cannot make the controller write without a spec change.
+// Returns true if the group is gone.
 func (r *accessHolidayGroupResource) readInto(ctx context.Context, id string, m *accessHolidayGroupResourceModel, diags *diag.Diagnostics) (gone bool) {
 	g, err := r.access.HolidayGroups().Get(ctx, id)
 	if err != nil {
@@ -212,15 +216,15 @@ func (r *accessHolidayGroupResource) readInto(ctx context.Context, id string, m 
 	}
 
 	m.ID = types.StringValue(id)
-	m.Name = strToStateOptional(deref(g.Name))
-	m.Description = strToStateOptional(deref(g.Description))
-	m.IsPrivate = boolToState(g.IsPrivate)
-	m.TemplateName = strToStateOptional(deref(g.TemplateName))
+	m.Name = keepStateString(m.Name, deref(g.Name))
+	m.Description = keepStateString(m.Description, deref(g.Description))
+	m.IsPrivate = keepStateBool(m.IsPrivate, g.IsPrivate)
+	m.TemplateName = keepStateString(m.TemplateName, deref(g.TemplateName))
 	m.IsDefault = boolToState(g.IsDefault)
 	m.CreateTime = accessTimeToState(g.CreateTime)
 
 	ids := holidayMemberIDs(g.Holidays)
-	m.HolidayIDs = sliceToStringSet(ids)
+	m.HolidayIDs = keepStateStringSet(m.HolidayIDs, ids)
 	m.HolidayCount = types.Int64Value(int64(len(ids)))
 	return false
 }

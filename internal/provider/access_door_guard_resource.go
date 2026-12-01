@@ -176,8 +176,12 @@ func (r *accessDoorGuardResource) params(ctx context.Context, plan *accessDoorGu
 }
 
 // readInto refreshes the model from the door's guard configuration. user_ids is
-// normalized to an always-non-null set (empty when there are no guards) so an
-// explicit user_ids = [] config plans cleanly. Returns true if the door is gone.
+// recorded once and never re-read, so an out-of-band change to the guard set
+// cannot produce a diff — and therefore cannot make the controller rewrite the
+// guard set without a spec change. The set is normalized to always-non-null
+// (empty when there are no guards) on the one read that records it, so an
+// explicit `user_ids = []` config plans cleanly. Returns true if the door is
+// gone.
 func (r *accessDoorGuardResource) readInto(ctx context.Context, id string, m *accessDoorGuardResourceModel, diags *diag.Diagnostics) (gone bool) {
 	g, err := r.access.DoorGuards().Get(ctx, id)
 	if err != nil {
@@ -190,6 +194,6 @@ func (r *accessDoorGuardResource) readInto(ctx context.Context, id string, m *ac
 
 	m.ID = types.StringValue(id)
 	m.DoorID = types.StringValue(id)
-	m.UserIDs = sliceToStringSet(derefSlice(g.UserIds))
+	m.UserIDs = keepStateStringSet(m.UserIDs, derefSlice(g.UserIds))
 	return false
 }

@@ -184,9 +184,12 @@ func (r *accessDoorResource) params(plan *accessDoorResourceModel) wire.Location
 	}
 }
 
-// readInto refreshes the model from the door's location embed. floor_name is a
-// write-time association the door object doesn't echo, so it is preserved from
-// the prior model. Returns true if the door is gone.
+// readInto refreshes the model from the door's location embed. The read-only
+// fields (full_name, location_type, timezone, is_open, dps_connected) stay live;
+// the managed fields (name, extra_type) are recorded once and never re-read, so
+// an out-of-band rename cannot make the controller write without a spec change.
+// floor_name is a write-time association the door object doesn't echo, so it is
+// preserved from the prior model. Returns true if the door is gone.
 func (r *accessDoorResource) readInto(ctx context.Context, id string, m *accessDoorResourceModel, diags *diag.Diagnostics) (gone bool) {
 	d, err := r.access.Doors().Get(ctx, id)
 	if err != nil {
@@ -200,8 +203,8 @@ func (r *accessDoorResource) readInto(ctx context.Context, id string, m *accessD
 	m.ID = types.StringValue(id)
 	m.DoorID = types.StringValue(id)
 	if loc := d.Location; loc != nil {
-		m.Name = strToStateOptional(deref(loc.Name))
-		m.ExtraType = strToStateOptional(deref(loc.ExtraType))
+		m.Name = keepStateString(m.Name, deref(loc.Name))
+		m.ExtraType = keepStateString(m.ExtraType, deref(loc.ExtraType))
 		m.FullName = strToStateOptional(deref(loc.FullName))
 		m.LocationType = strToStateOptional(deref(loc.LocationType))
 		m.Timezone = strToStateOptional(deref(loc.Timezone))

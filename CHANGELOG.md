@@ -2,6 +2,17 @@
 
 Dated entries, newest first. Add yours under today's date in the PR that makes the change. Versions come from git, not this file: every push to `main` releases a patch, and a `next → main` merge commit releases a minor ([`docs/releasing.md`](docs/releasing.md)). Each GitHub Release lists its commits. Sections tagged `[vX.Y.Z]` predate the date-based convention.
 
+## 2026-12-01
+
+### Changed
+
+- **Access resources are write-once on read.** `unifi_access_door_group`, `unifi_access_policy`, `unifi_access_holiday_group`, `unifi_access_door` and `unifi_access_door_guard` now record each configuration field into state once — on import, or on the apply that set it — and never overwrite it from a later read. Only the computed fields refresh. An out-of-band change therefore produces no diff and no write, so a controller (Crossplane/Upjet) cannot rewrite door access without a change to the human-authored spec. The cost is that `terraform plan` no longer reports drift on a managed field.
+- **`unifi_access_policy` updates omit an unchanged `configs`.** Update compares the desired `enabled` with the live `is_active` and leaves `configs` off the PUT when they agree. The endpoint replaces a nested object wholesale, so a rename that re-sent `configs` would drop `is_leave_unlock` and the other flags the provider does not model.
+
+### Fixed
+
+- **Access not-found detection requires the response envelope.** A 404 or 400 whose body is not an Access `{code,msg,data}` envelope — an uninstalled app, a changed proxy path, a role that cannot see the app — is returned as an error instead of `access.ErrNotFound`. Previously `Read` removed the resource from state on any 404, and Crossplane/Upjet then re-created it: a write caused by a read failure.
+
 ## 2026-11-27
 
 ### Added

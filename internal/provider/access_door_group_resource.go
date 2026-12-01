@@ -185,9 +185,12 @@ func (r *accessDoorGroupResource) params(ctx context.Context, plan *accessDoorGr
 	return params
 }
 
-// readInto refreshes the model from the controller: the group object (name,
-// group_type) plus its door membership from the dedicated endpoint. Returns true
-// if the group is gone (caller removes it from state).
+// readInto refreshes the model from the controller: the group object and its
+// door membership. Computed status stays live; the managed fields (name,
+// group_type, door_ids) are recorded once and never re-read, so out-of-band
+// membership or name changes cannot produce a diff — and therefore cannot make
+// the controller rewrite the group without a spec change. Returns true if the
+// group is gone (caller removes it from state).
 func (r *accessDoorGroupResource) readInto(ctx context.Context, id string, m *accessDoorGroupResourceModel, diags *diag.Diagnostics) (gone bool) {
 	g, err := r.access.DoorGroups().Get(ctx, id)
 	if err != nil {
@@ -207,8 +210,8 @@ func (r *accessDoorGroupResource) readInto(ctx context.Context, id string, m *ac
 	}
 
 	m.ID = types.StringValue(id)
-	m.Name = strToStateOptional(deref(g.Name))
-	m.GroupType = strToStateOptional(deref(g.GroupType))
-	m.DoorIDs = sliceToStringSet(ids)
+	m.Name = keepStateString(m.Name, deref(g.Name))
+	m.GroupType = keepStateString(m.GroupType, deref(g.GroupType))
+	m.DoorIDs = keepStateStringSet(m.DoorIDs, ids)
 	return false
 }

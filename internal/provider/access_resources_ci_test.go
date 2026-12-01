@@ -110,3 +110,33 @@ func TestInt64PtrToState(t *testing.T) {
 		t.Errorf("int64PtrToState(7) = %v, want 7", got)
 	}
 }
+
+// TestDoorGroupReadDoesNotHealMembershipDrift asserts the managed membership set
+// and name are recorded once. A read that sees different live values must not
+// overwrite state: overwriting produces a plan diff, and the diff makes the
+// controller PUT the group back with no change to the human-authored spec.
+func TestDoorGroupReadDoesNotHealMembershipDrift(t *testing.T) {
+	sess := &accessFakeSession{queue: []string{
+		accessEnvelope(`{"unique_id":"g1","name":"Lobby (UI)","group_type":"door"}`),
+		accessEnvelope(`["d9"]`),
+	}}
+	r := &accessDoorGroupResource{access: access.New(sess)}
+	m := &accessDoorGroupResourceModel{
+		ID:        types.StringValue("g1"),
+		Name:      types.StringValue("Lobby"),
+		GroupType: types.StringValue("door"),
+		DoorIDs:   sliceToStringSet([]string{"d1", "d2"}),
+	}
+	var diags diag.Diagnostics
+	if gone := r.readInto(context.Background(), "g1", m, &diags); gone || diags.HasError() {
+		t.Fatalf("readInto gone=%v diags=%v", gone, diags)
+	}
+	if m.Name.ValueString() != "Lobby" {
+		t.Errorf("name = %q, want the recorded value Lobby", m.Name.ValueString())
+	}
+	var ids []string
+	diags.Append(m.DoorIDs.ElementsAs(context.Background(), &ids, false)...)
+	if len(ids) != 2 {
+		t.Errorf("door_ids = %v, want the recorded members d1,d2", ids)
+	}
+}

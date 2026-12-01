@@ -186,6 +186,10 @@ func (r *accessPolicyResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	r.dropUnchangedFields(ctx, state.ID.ValueString(), &params, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if _, err := r.access.AccessPolicies().Update(ctx, state.ID.ValueString(), params); err != nil {
 		resp.Diagnostics.AddError("Failed to update access policy", err.Error())
 		return
@@ -229,6 +233,31 @@ func (r *accessPolicyResource) params(ctx context.Context, plan *accessPolicyRes
 	return p
 }
 
+// dropUnchangedFields removes write-body fields whose desired value already
+// matches the live policy, so a PUT carries only what actually changed.
+//
+// Why this matters: the private Access endpoint replaces a nested object
+// wholesale (upstream's own docs/architecture.md states the merge is top-level
+// only), and the provider models exactly one of the eight `configs` flags. A
+// rename that re-sent `configs` would replace the object with `{"is_active":…}`
+// and drop `is_leave_unlock`, `is_first_person_in`, `is_building` and the rest —
+// a silent change to a door's exit behaviour caused by editing a name. Comparing
+// before writing means a rename leaves `configs` off the wire entirely.
+//
+// This is a READ used to make a WRITE smaller, never a write of its own. If the
+// live read fails we send what the plan asked for rather than guessing: the
+// update was already requested by a spec change, so suppressing it would be a
+// silent no-op.
+func (r *accessPolicyResource) dropUnchangedFields(ctx context.Context, id string, p *wire.AccessPolicyBoAccessPolicyBo, diags *diag.Diagnostics) {
+	live, err := r.access.AccessPolicies().Get(ctx, id)
+	if err != nil {
+		return
+	}
+	if p.Configs != nil && p.Configs.IsActive != nil && live.Active != nil && *live.Active == *p.Configs.IsActive {
+		p.Configs = nil
+	}
+}
+
 func (r *accessPolicyResource) expandResources(ctx context.Context, s types.Set, diags *diag.Diagnostics) *[]wire.AccessPolicyBoResourceObject {
 	if s.IsNull() || s.IsUnknown() {
 		return nil
@@ -245,10 +274,12 @@ func (r *accessPolicyResource) expandResources(ctx context.Context, s types.Set,
 	return &out
 }
 
-// readInto refreshes the model from the access-policy read view. name, enabled,
-// and the computed status fields are reconciled from the controller; schedule_id
-// and resources are preserved from the prior model (the read view does not echo
-// them). Returns true if the policy is gone (caller removes it from state).
+// readInto refreshes the model from the access-policy read view. The computed
+// status fields always refresh; the managed fields (name, enabled) are recorded
+// once and never re-read, so an out-of-band change cannot produce a diff and
+// therefore cannot make the controller write without a spec change. schedule_id
+// and resources are also preserved (the read view does not echo them).
+// Returns true if the policy is gone (caller removes it from state).
 func (r *accessPolicyResource) readInto(ctx context.Context, id string, m *accessPolicyResourceModel, diags *diag.Diagnostics) (gone bool) {
 	p, err := r.access.AccessPolicies().Get(ctx, id)
 	if err != nil {
@@ -261,10 +292,10 @@ func (r *accessPolicyResource) readInto(ctx context.Context, id string, m *acces
 
 	m.ID = types.StringValue(id)
 	if p.Policy != nil {
-		m.Name = strToStateOptional(deref(p.Policy.Name))
+		m.Name = keepStateString(m.Name, deref(p.Policy.Name))
 		m.Description = strToStateOptional(deref(p.Policy.Description))
 	}
-	m.Enabled = boolToState(p.Active)
+	m.Enabled = keepStateBool(m.Enabled, p.Active)
 	m.CreatorName = strToStateOptional(deref(p.CreatorName))
 	m.UserCount = intToState(p.UserCount)
 
