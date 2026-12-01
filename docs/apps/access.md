@@ -12,7 +12,7 @@ UniFi also publishes an Integration API (`X-API-KEY`) OpenAPI document for Acces
 
 Access is console-global, not site-scoped, so the provider's `site` setting doesn't apply.
 
-Access has no capability probe and no field on `unifi.Capabilities`. This is a known gap against capability gating (invariant 3), tracked in [`TODO.md`](../../TODO.md#access). On a console without Access installed, apply and data-source reads fail with a raw API error instead of a plan-time diagnostic, and a 404 on refresh drops existing resources from state.
+Access has no capability probe and no field on `unifi.Capabilities`. This is a known gap against capability gating (invariant 3), tracked in [`TODO.md`](../../TODO.md#access). On a console without Access installed, apply and data-source reads fail with a raw API error instead of a plan-time diagnostic, and a non-envelope 404 on refresh is reported as an error rather than as a deletion (see [Write behaviour](#write-behaviour)).
 
 ## Response envelope
 
@@ -20,7 +20,7 @@ Every Access response wraps its payload in `{code, msg, data}`. `do[T]` in `inte
 
 - Success: `code` is `""`, `0`, `200`, `"SUCCESS"` or `null`. The spec types `code` as an integer; string codes such as `"SUCCESS"` are accepted too, pending a live capture (see [`TODO.md`](../../TODO.md#access)).
 - An empty body or a `null` `data` counts as success with nothing to decode.
-- Not found: an HTTP 404, an HTTP 400 whose message reads as not-found, or a non-success envelope whose `msg` reads as not-found. All three return `access.ErrNotFound`, and `Read` removes the resource from state.
+- Not found: an HTTP 404 **that carries an Access envelope**, an HTTP 400 whose envelope message reads as not-found, or a non-success envelope whose `msg` reads as not-found. All three return `access.ErrNotFound`, and `Read` removes the resource from state. A 404 or 400 whose body is not an Access envelope (HTML from the web tier, an empty body, a proxy or app-not-installed error) is **not** a deletion: it returns an error. See [Write behaviour](#write-behaviour) for why that distinction matters.
 - Any other non-success code returns an error carrying `msg` and `code`.
 
 ## Client layout
@@ -58,6 +58,17 @@ Per-resource notes:
 - Door: there is no per-door GET, so Read lists all doors and filters by `location.unique_id`.
 - Door guard: `user_ids` are opaque references to Access users, which the provider doesn't model.
 - Write-only fields: `schedule_id` and `resources` on a policy and `floor_name` on a door are sent on write but absent from the read view. Read keeps them from prior state, so they show no diff, but a refresh can't detect drift on them.
+
+## Write behaviour
+
+Access resources are **write-once on read**. Every configuration field (`name`, `enabled`, `schedule_id`, `door_ids`, `user_ids`, …) is recorded into state once — on import, or on the apply that set it — and a later refresh never overwrites it from the live API. Only the computed, read-only fields (`user_count`, `is_open`, `create_time`, …) refresh on every read.
+
+The consequence is deliberate: **an out-of-band change cannot make the provider write.** A policy disabled in the Access UI, a door group whose membership was edited by hand, or a door renamed in the console stay as they are; state keeps the last applied value, so the next plan has no diff and the provider issues no `PUT`. Under Crossplane/Upjet this is the difference between a controller that only writes when the human-authored spec changes and one that "heals" drift by rewriting door access on its own. Drift on a managed field is therefore not detected by `terraform plan` — use the data sources or the console to inspect live values.
+
+Two related guarantees:
+
+- **Not-found requires an envelope.** A 404 from the web tier (Access not installed, changed proxy path, a role that cannot see the app) is reported as an error, not as a deletion. Treating it as a deletion would drop the resource from state, after which Upjet issues a `CREATE` — a write caused by a read failure. The trade is the safe direction: a genuinely deleted object whose 404 carries no envelope surfaces as a read error instead of a silent re-create.
+- **Updates send only what changed.** `unifi_access_policy` compares the desired `enabled` with the live `is_active` before writing and omits `configs` when they already agree. The private endpoint replaces a nested object wholesale, and the provider models one of the eight `configs` flags, so re-sending `configs` on an unrelated rename would drop `is_leave_unlock`, `is_first_person_in`, `is_building` and the rest. A rename now leaves `configs` off the wire entirely. Changing `enabled` itself still sends `configs` with only `is_active` — that is the one remaining wholesale-replace path, and it only runs on an explicit spec change (HIL-unverified).
 
 ## Data sources
 

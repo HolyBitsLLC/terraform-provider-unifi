@@ -145,12 +145,32 @@ func TestDoorGroupUpdatePath(t *testing.T) {
 }
 
 func TestDoorGroupDeleteSwallowsNotFound(t *testing.T) {
-	f := &fakeDoer{err: &transport.APIError{StatusCode: http.StatusNotFound}}
+	f := &fakeDoer{err: &transport.APIError{StatusCode: http.StatusNotFound, Body: []byte(`{"code":404,"msg":"door group not found","data":null}`)}}
 	if err := newTestClient(f).DoorGroups().Delete(context.Background(), "gone"); err != nil {
 		t.Errorf("Delete of absent group: %v, want nil", err)
 	}
 	if f.method != http.MethodDelete {
 		t.Errorf("method = %q, want DELETE", f.method)
+	}
+}
+
+// TestBareNotFoundIsNotDeletion asserts a 404 that did not come from the Access
+// controller (no {code,msg,data} envelope — an uninstalled app, a changed proxy
+// path, or a role that cannot see the app) is NOT reported as a deletion.
+// Mapping it to ErrNotFound would drop the resource from state, and Upjet would
+// then CREATE it: a write caused by a read failure with no spec change.
+func TestBareNotFoundIsNotDeletion(t *testing.T) {
+	bare := &transport.APIError{StatusCode: http.StatusNotFound, Body: []byte("<html><body>404 Not Found</body></html>")}
+	f := &fakeDoer{err: bare}
+	if _, err := newTestClient(f).DoorGroups().Get(context.Background(), "x"); err == nil || err == ErrNotFound {
+		t.Errorf("Get err = %v, want a non-not-found error", err)
+	}
+	if err := newTestClient(&fakeDoer{err: bare}).DoorGroups().Delete(context.Background(), "x"); err == nil || err == ErrNotFound {
+		t.Errorf("Delete err = %v, want a non-not-found error", err)
+	}
+	empty := &transport.APIError{StatusCode: http.StatusNotFound}
+	if _, err := newTestClient(&fakeDoer{err: empty}).AccessPolicies().Get(context.Background(), "x"); err == nil || err == ErrNotFound {
+		t.Errorf("empty-body 404 Get err = %v, want a non-not-found error", err)
 	}
 }
 
@@ -178,7 +198,7 @@ func TestEnvelopeNotFoundMessageMapsToErrNotFound(t *testing.T) {
 }
 
 func TestGetMapsTransportNotFound(t *testing.T) {
-	f := &fakeDoer{err: &transport.APIError{StatusCode: http.StatusNotFound}}
+	f := &fakeDoer{err: &transport.APIError{StatusCode: http.StatusNotFound, Body: []byte(`{"code":1,"msg":"not found","data":null}`)}}
 	if _, err := newTestClient(f).DoorGroups().Get(context.Background(), "x"); err != ErrNotFound {
 		t.Errorf("Get err = %v, want ErrNotFound", err)
 	}

@@ -216,6 +216,44 @@ func strToStateOptional(s string) types.String {
 	return types.StringValue(s)
 }
 
+// --- Write-once managed attributes (Access) --------------------------------
+//
+// A provider that refreshes a *managed* attribute from the live API — a
+// Required or Optional field the practitioner configures — creates a drift
+// diff: the next plan compares the controller's current value against the
+// configuration and issues an Update when they differ. Under Upjet/Crossplane
+// that Update is a write the controller starts with NO change to the
+// human-authored spec, which is an autonomous write. For UniFi Access that is
+// forbidden (ADR-0168): an out-of-band UI change must never be "healed" by the
+// provider, because healing a policy or a door group changes who can open a
+// door.
+//
+// The Access resources therefore record a managed attribute ONCE — on import,
+// or on the apply that set it — and never overwrite it from a later read. The
+// value can then only change through a new apply, i.e. a human-authored spec
+// change. Computed-only status fields are unaffected and still refresh on
+// every read, so drift stays visible in status without ever being written back.
+func keepStateString(current types.String, live string) types.String {
+	if !current.IsNull() && !current.IsUnknown() {
+		return current
+	}
+	return strToStateOptional(live)
+}
+
+func keepStateBool(current types.Bool, live *bool) types.Bool {
+	if !current.IsNull() && !current.IsUnknown() {
+		return current
+	}
+	return boolToState(live)
+}
+
+func keepStateStringSet(current types.Set, live []string) types.Set {
+	if !current.IsNull() && !current.IsUnknown() {
+		return current
+	}
+	return sliceToStringSet(live)
+}
+
 // stringListToSlice reads a framework list of strings into a Go slice, dropping
 // empty entries.
 func stringListToSlice(ctx context.Context, l types.List, diags *diag.Diagnostics) []string {

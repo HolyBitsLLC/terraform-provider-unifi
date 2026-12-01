@@ -71,7 +71,7 @@ func TestAccessPolicyUpdateAndDelete(t *testing.T) {
 	if f.method != http.MethodPut || f.path != "/proxy/access/api/v2/access_policy/p1" {
 		t.Errorf("Update = %s %s, want PUT .../access_policy/p1", f.method, f.path)
 	}
-	f2 := &fakeDoer{err: &transport.APIError{StatusCode: http.StatusNotFound}}
+	f2 := &fakeDoer{err: &transport.APIError{StatusCode: http.StatusNotFound, Body: []byte(`{"code":404,"msg":"access policy not found","data":null}`)}}
 	if err := newTestClient(f2).AccessPolicies().Delete(context.Background(), "gone"); err != nil {
 		t.Errorf("Delete of absent policy: %v, want nil", err)
 	}
